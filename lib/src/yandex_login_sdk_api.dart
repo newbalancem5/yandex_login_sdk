@@ -257,41 +257,43 @@ abstract final class YandexLoginSdk {
     }
     final client = httpClient ?? httpClientFactory();
     final uri = Uri.https(_infoHost, _infoPath, query);
+    late final http.Response response;
     try {
       var request = client.get(uri, headers: {'Authorization': 'OAuth $token'});
       if (timeout != null) request = request.timeout(timeout);
-      final response = await request;
-      final status = response.statusCode;
-      if (status == 200) {
-        return response.body;
-      }
-      if (status == 401) {
-        YandexLog.warn('$what() unauthorized (HTTP 401)');
-        throw const YandexAuthInvalidTokenException();
-      }
-      YandexLog.error('$what() failed with HTTP $status');
-      throw YandexAuthException(
-        'Yandex /info returned HTTP $status',
-        code: 'HTTP_$status',
-      );
-    } on YandexAuthException {
-      rethrow;
+      response = await request;
+      if (response.statusCode == 200) return response.body;
     } on TimeoutException catch (e, st) {
-      YandexLog.error('$what() timed out', error: e, stackTrace: st);
-      throw YandexAuthException(
-        'Yandex /info request timed out after ${timeout!.inMilliseconds} ms',
+      final duration = e.duration ?? timeout;
+      final failure = YandexAuthException(
+        duration == null
+            ? 'Yandex /info request timed out'
+            : 'Yandex /info request timed out after ${duration.inMilliseconds} ms',
         code: 'TIMEOUT',
-        details: e,
       );
-    } catch (e, st) {
-      YandexLog.error('$what() transport failure', error: e, stackTrace: st);
-      throw YandexAuthException(
-        'Network error calling Yandex /info: $e',
+      YandexLog.error('$what() timed out', error: failure, stackTrace: st);
+      throw failure;
+    } catch (_, st) {
+      // Client errors may include the full URI (jwt_secret) or request headers.
+      const failure = YandexAuthException(
+        'Network error calling Yandex /info',
         code: 'CONNECTION_ERROR',
-        details: e,
       );
+      YandexLog.error('$what() transport failure',
+          error: failure, stackTrace: st);
+      throw failure;
     } finally {
       if (httpClient == null) client.close();
     }
+    final status = response.statusCode;
+    if (status == 401) {
+      YandexLog.warn('$what() unauthorized (HTTP 401)');
+      throw const YandexAuthInvalidTokenException();
+    }
+    YandexLog.error('$what() failed with HTTP $status');
+    throw YandexAuthException(
+      'Yandex /info returned HTTP $status',
+      code: 'HTTP_$status',
+    );
   }
 }

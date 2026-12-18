@@ -21,7 +21,7 @@ web it runs the OAuth 2.0 **Authorization Code + PKCE** flow in a popup.
 - ✅ `signOut()` to clear local sign-in state
 - ✅ **100% Dart test coverage**, every commit verified by CI
 
-> **Status:** v1.0.2. Android tested in production; iOS code complete but not
+> **Status:** v1.0.3. Android tested in production; iOS code complete but not
 > yet field-tested by the maintainer (no Apple Developer account at the time
 > of release). Reports/PRs welcome.
 
@@ -41,7 +41,7 @@ You'll get a `client_id` (32-char hex string) — used in every step below.
 
 ```yaml
 dependencies:
-  yandex_login_sdk: ^1.0.0
+  yandex_login_sdk: ^1.0.3
 ```
 
 ### 3. Android setup
@@ -123,7 +123,24 @@ class SceneDelegate: FlutterSceneDelegate {
 `FlutterApplicationLifeCycleDelegate` and intercepts AppDelegate callbacks
 automatically (used as a backup for non-scene-based apps).
 
-Minimum iOS deployment target: **13.0**.
+The plugin declares iOS 13.0. The effective deployment target also depends on
+your Flutter version and the resolved YandexLoginSDK version.
+
+| Dependency manager | YandexLoginSDK | Minimum iOS for this combination |
+|---|---|---|
+| CocoaPods | 3.1.x | 13.0 |
+| Swift Package Manager | 3.1.x or 3.2.x | 13.0 |
+| Swift Package Manager | 3.3.0 | 15.0 |
+
+For apps supporting iOS 13–14, check `Package.resolved` before updating.
+Keep `LSApplicationQueriesSchemes` when supporting SDKs before 3.3. Always
+register a `yx<client_id>` URL scheme for each OAuth client.
+
+**Switching clients on iOS.** SDKs before 3.3 share a login cache. The plugin
+records only the public client ID in app preferences and clears the SDK cache
+when the client changes or its owner is unknown. The first sign-in after
+upgrading may require an interactive login. SDK 3.3 and later manage separate
+caches for each client.
 
 ### 5. Web setup
 
@@ -176,17 +193,16 @@ Future<void> signIn() async {
       clientId: 'your_yandex_oauth_client_id',
       // strategy: YandexLoginStrategy.webOnly, // skip installed Yandex apps
     );
-    print('Access token: ${result.token}');
-    print('JWT (iOS only): ${result.jwt}');
-    print('Expires at (Android only): ${result.expiresAt}');
+    final user = await YandexLoginSdk.getUserInfo(token: result.token);
+    print('Signed in as ${user.displayName ?? user.login}');
   } on YandexAuthCancelledException {
     // User dismissed the sheet — no need to show an error.
   } on YandexAuthInProgressException {
     // A sign-in is already running — ignore the extra tap.
   } on YandexAuthUnsupportedException {
-    // Web/desktop or unsupported — fall back to your own WebView.
+    // Handle unsupported desktop platforms.
   } on YandexAuthException catch (e) {
-    print('Yandex SDK error: $e');
+    print('Yandex SDK error ${e.code}');
   }
 }
 ```
@@ -380,18 +396,20 @@ Android. Local-only — no server-side revocation. See
 
 ## Testing
 
-The Dart layer is covered by **113 unit tests** with **100 %** line coverage —
+The Dart VM suite runs **117 unit tests** with **100 %** line coverage of
+the Dart files exercised on the VM. It covers
 every error branch in the method-channel implementation, the `getUserInfo` /
 `getJwt` HTTP paths (success, 401, server error, timeout, transport failure,
-malformed body), every exception type and `YandexUserInfo.fromJson` edge case
-is exercised. Coverage is reported to
+malformed body), exception types and `YandexUserInfo.fromJson` edge cases.
+Coverage is reported to
 [Coveralls](https://coveralls.io/github/newbalancem5/yandex_login_sdk) on every
 push and pull request.
 
 ### Running tests locally
 
 ```bash
-flutter test                            # 113 tests, ~1 s
+flutter test
+flutter test --platform chrome test/yandex_login_sdk_popup_test.dart
 flutter test --coverage                 # writes coverage/lcov.info
 genhtml coverage/lcov.info -o coverage/html && open coverage/html/index.html
 ```
@@ -406,13 +424,14 @@ Every push and every pull request runs:
 4. `flutter pub publish --dry-run` — packaging must be valid
 5. Build the example app for Android, iOS and Web to catch native regressions
 6. Kotlin unit tests of the Android plugin layer
+7. XCTest on the iOS simulator with SwiftPM and CocoaPods
+8. OAuth popup message checks in Chrome
 
 ### What's not covered
 
-The native Kotlin and Swift layers are intentionally not measured — they do
-little more than forward calls to the official Yandex SDKs and require a real
-device + Yandex account to test meaningfully. Treat the example app as the
-manual smoke test for the native side.
+The Dart coverage report excludes the browser popup and native code.
+Use the example app and a Yandex account to test interactive sign-in, app
+switching and redirect handling on a device.
 
 ## Limitations / known issues
 

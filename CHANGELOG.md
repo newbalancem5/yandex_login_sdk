@@ -1,3 +1,20 @@
+## 1.0.3
+
+* iOS clears the shared login cache on YandexLoginSDK versions before 3.3
+  when the OAuth client changes or the previous owner is unknown. The first
+  sign-in after upgrading may prompt again. SDK 3.3 keeps its per-client cache.
+* iOS serializes sign-ins across Flutter engines and forwards Universal Links
+  using the Flutter application delegate signature.
+* HTTP transport errors omit raw client exceptions from logs and exception
+  details to protect credentials, including `jwt_secret`. Client timeouts
+  return `TIMEOUT` even without an explicit deadline.
+* Web accepts messages only from the login popup on the expected origin
+  and validates OAuth state before handling errors and cancellations.
+* The example uses `material_ui` and no longer displays access tokens.
+  Its Android build uses Flutter 3.50's Gradle 9.5.0, AGP 9.3.1 and Kotlin 2.4.20.
+  CI runs Swift tests with both CocoaPods and SwiftPM.
+* No changes to the public Dart API or native SDK version constraints.
+
 ## 1.0.2
 
 * **Android: `authsdk` 3.2.1 → 3.3.0** ([#9](https://github.com/newbalancem5/yandex_login_sdk/issues/9))

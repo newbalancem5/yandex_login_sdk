@@ -93,7 +93,9 @@ class YandexLoginSdkWeb extends YandexLoginSdkPlatform {
     final payloadCompleter = Completer<String>();
 
     void onMessage(web.MessageEvent event) {
-      if (event.origin != web.window.location.origin) return;
+      if (event.origin != web.window.location.origin || event.source != popup) {
+        return;
+      }
       final data = event.data?.dartify();
       if (data is! String || !data.startsWith(_messagePrefix)) return;
       if (!payloadCompleter.isCompleted) {

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -124,6 +126,17 @@ void main() {
       );
 
       expect(info.id, '1');
+    });
+
+    test('maps a client timeout without a caller deadline to TIMEOUT',
+        () async {
+      final client = MockClient((_) async => throw TimeoutException('expired'));
+      await expectLater(
+        YandexLoginSdk.getUserInfo(token: 'TKN', httpClient: client),
+        throwsA(
+          isA<YandexAuthException>().having((e) => e.code, 'code', 'TIMEOUT'),
+        ),
+      );
     });
 
     test('rejects an empty token before issuing any request', () async {
@@ -356,5 +369,38 @@ void main() {
 
       expect(messages, contains('getJwt() received JWT (length=3)'));
     });
+
+    for (final code in ['CONNECTION_ERROR', 'TIMEOUT']) {
+      test('getJwt hides credentials in logs and exceptions on $code',
+          () async {
+        final logs = <String>[];
+        YandexLoginSdk.onLog = (level, message, {error, stackTrace}) {
+          logs.add('$message $error');
+        };
+        final client = MockClient((request) async {
+          final header = request.headers['Authorization'];
+          if (code == 'TIMEOUT') {
+            throw TimeoutException('$header ${request.url}');
+          }
+          throw http.ClientException('$header', request.url);
+        });
+        await expectLater(
+          YandexLoginSdk.getJwt(
+            token: 'test-token',
+            jwtSecret: 'test-secret&more',
+            httpClient: client,
+          ),
+          throwsA(
+            isA<YandexAuthException>()
+                .having((e) => e.code, 'code', code)
+                .having((e) => e.details, 'details', isNull)
+                .having(
+                    (e) => e.toString(), 'message', isNot(contains('test-'))),
+          ),
+        );
+        expect(logs.join(), isNot(contains('test-')));
+        expect(logs.join(), contains(code));
+      });
+    }
   });
 }
