@@ -14,7 +14,8 @@ let package = Package(
     dependencies: [
         .package(
             url: "https://github.com/yandexmobile/yandex-login-sdk-ios.git",
-            from: "3.1.0"
+            // 3.3.0 requires iOS 15, but this package still supports iOS 13.
+            "3.1.0"..<"3.3.0"
         ),
     ],
     targets: [

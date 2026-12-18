@@ -123,24 +123,18 @@ class SceneDelegate: FlutterSceneDelegate {
 `FlutterApplicationLifeCycleDelegate` and intercepts AppDelegate callbacks
 automatically (used as a backup for non-scene-based apps).
 
-The plugin declares iOS 13.0. The effective deployment target also depends on
-your Flutter version and the resolved YandexLoginSDK version.
+The plugin targets iOS 13.0. Your Flutter version may require a higher
+deployment target. CocoaPods uses YandexLoginSDK 3.1.x. Swift Package Manager
+accepts 3.1.x and 3.2.x because 3.3.0 requires iOS 15 in the plugin target
+itself, even when the host app already targets iOS 15.
 
-| Dependency manager | YandexLoginSDK | Minimum iOS for this combination |
-|---|---|---|
-| CocoaPods | 3.1.x | 13.0 |
-| Swift Package Manager | 3.1.x or 3.2.x | 13.0 |
-| Swift Package Manager | 3.3.0 | 15.0 |
+Keep both `LSApplicationQueriesSchemes` entries and register a
+`yx<client_id>` URL scheme for each OAuth client.
 
-For apps supporting iOS 13–14, check `Package.resolved` before updating.
-Keep `LSApplicationQueriesSchemes` when supporting SDKs before 3.3. Always
-register a `yx<client_id>` URL scheme for each OAuth client.
-
-**Switching clients on iOS.** SDKs before 3.3 share a login cache. The plugin
+**Switching clients on iOS.** The supported SDKs share a login cache. The plugin
 records only the public client ID in app preferences and clears the SDK cache
 when the client changes or its owner is unknown. The first sign-in after
-upgrading may require an interactive login. SDK 3.3 and later manage separate
-caches for each client.
+upgrading may require an interactive login.
 
 ### 5. Web setup
 

@@ -1,8 +1,11 @@
 ## 1.0.3
 
+* SwiftPM now resolves YandexLoginSDK `>=3.1.0, <3.3.0` to keep the plugin's
+  iOS 13 deployment target. Version 3.3.0 requires iOS 15 and can break
+  device builds even when the app targets iOS 15. CocoaPods stays on 3.1.x.
 * iOS clears the shared login cache on YandexLoginSDK versions before 3.3
   when the OAuth client changes or the previous owner is unknown. The first
-  sign-in after upgrading may prompt again. SDK 3.3 keeps its per-client cache.
+  sign-in after upgrading may prompt again.
 * iOS serializes sign-ins across Flutter engines and forwards Universal Links
   using the Flutter application delegate signature.
 * HTTP transport errors omit raw client exceptions from logs and exception
@@ -13,7 +16,7 @@
 * The example uses `material_ui` and no longer displays access tokens.
   Its Android build uses Flutter 3.50's Gradle 9.5.0, AGP 9.3.1 and Kotlin 2.4.20.
   CI runs Swift tests with both CocoaPods and SwiftPM.
-* No changes to the public Dart API or native SDK version constraints.
+* No changes to the public Dart API.
 
 ## 1.0.2
 
