@@ -3,6 +3,26 @@ import Flutter
 import UIKit
 import YandexLoginSDK
 
+// Before 3.3, the activated client's Keychain entry is shared across client IDs.
+// The SDK owns the credentials. Persist only the public ID across app launches.
+enum LegacyLoginCache {
+    private static let ownerKey = "io.github.newbalancem5.yandex_login_sdk.legacyClientId"
+
+    static func prepare(
+        for clientId: String,
+        sdkVersion: String,
+        defaults: UserDefaults = .standard,
+        logout: () throws -> Void
+    ) throws {
+        guard sdkVersion.compare("3.3.0", options: .numeric) == .orderedAscending,
+              defaults.string(forKey: ownerKey) != clientId else { return }
+
+        // An unmarked cache may predate this plugin version or survive reinstall.
+        try logout()
+        defaults.set(clientId, forKey: ownerKey)
+    }
+}
+
 /// Flutter plugin wrapping the official Yandex `YandexLoginSDK` (iOS).
 ///
 /// Apps that use the modern `UISceneDelegate` lifecycle (default for projects
@@ -12,8 +32,9 @@ import YandexLoginSDK
 /// any extra wiring — the plugin registers itself as a `FlutterApplicationLifeCycleDelegate`.
 public class YandexLoginSdkPlugin: NSObject, FlutterPlugin {
 
+    // The SDK singleton broadcasts results to every registered Flutter engine.
+    private static weak var signingIn: YandexLoginSdkPlugin?
     private var pendingResult: FlutterResult?
-    private var activatedClientId: String?
     private var channel: FlutterMethodChannel?
     private var loggingEnabled = false
 
@@ -87,7 +108,7 @@ public class YandexLoginSdkPlugin: NSObject, FlutterPlugin {
     }
 
     private func handleSignIn(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-        guard pendingResult == nil else {
+        guard Self.signingIn == nil else {
             result(FlutterError(code: "BUSY", message: "Another sign-in is in progress", details: nil))
             return
         }
@@ -103,24 +124,25 @@ public class YandexLoginSdkPlugin: NSObject, FlutterPlugin {
             (args["strategy"] as? String) == "webOnly" ? .webOnly : .default
         loggingEnabled = (args["nativeLogging"] as? Bool) ?? false
         do {
-            // Re-activate when the app switches to a different OAuth client;
-            // repeated activation with the same id is a cheap assignment.
-            if activatedClientId != clientId {
-                try YandexLoginSDK.shared.activate(with: clientId)
-                activatedClientId = clientId
-            }
+            let sdk = YandexLoginSDK.shared
+            try sdk.activate(with: clientId, authorizationStrategy: strategy)
             guard let rootVC = Self.topViewController() else {
                 result(FlutterError(code: "NO_VC", message: "Root view controller not found", details: nil))
                 return
             }
+            try LegacyLoginCache.prepare(for: clientId, sdkVersion: YandexLoginSDK.version) {
+                try sdk.logout()
+            }
+            Self.signingIn = self
             pendingResult = result
             nativeLog("debug", "starting authorization (strategy=\(strategy))")
-            try YandexLoginSDK.shared.authorize(
+            try sdk.authorize(
                 with: rootVC,
                 customValues: nil,
                 authorizationStrategy: strategy
             )
         } catch {
+            Self.signingIn = nil
             pendingResult = nil
             nativeLog("error", "authorize failed to start: \(error.localizedDescription)")
             result(FlutterError(code: "SDK_ERROR", message: error.localizedDescription, details: nil))
@@ -178,7 +200,7 @@ public class YandexLoginSdkPlugin: NSObject, FlutterPlugin {
     public func application(
         _ application: UIApplication,
         continue userActivity: NSUserActivity,
-        restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void
+        restorationHandler: @escaping ([Any]) -> Void
     ) -> Bool {
         return YandexLoginSDK.shared.tryHandleUserActivity(userActivity)
     }
@@ -187,6 +209,7 @@ public class YandexLoginSdkPlugin: NSObject, FlutterPlugin {
 extension YandexLoginSdkPlugin: YandexLoginSDKObserver {
     public func didFinishLogin(with result: Result<LoginResult, Error>) {
         guard let pending = pendingResult else { return }
+        Self.signingIn = nil
         pendingResult = nil
         switch result {
         case .success(let loginResult):

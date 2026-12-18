@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:yandex_login_sdk/yandex_login_sdk.dart';
 
 void main() => runApp(const ExampleApp());
@@ -47,7 +47,7 @@ class _ExampleAppState extends State<ExampleApp> {
       final user = await YandexLoginSdk.getUserInfo(token: result.token);
       setState(() {
         _user = user;
-        _status = 'Signed in! Token: ${result.token}';
+        _status = 'Signed in!';
       });
     } on YandexAuthCancelledException {
       setState(() => _status = 'Cancelled.');

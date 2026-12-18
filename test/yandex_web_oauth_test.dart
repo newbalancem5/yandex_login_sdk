@@ -127,6 +127,21 @@ void main() {
         ),
       );
     });
+
+    test('checks state before accepting cancellation or other errors', () {
+      for (final payload in [
+        '?error=access_denied&state=wrong',
+        '#error=server_error',
+      ]) {
+        expect(
+          () => YandexWebOAuth.parseCallback(payload, expectedState: 'st'),
+          throwsA(
+            isA<YandexAuthException>()
+                .having((e) => e.code, 'code', 'STATE_MISMATCH'),
+          ),
+        );
+      }
+    });
   });
 
   group('exchangeCode', () {
@@ -232,20 +247,27 @@ void main() {
       );
     });
 
-    test('maps a transport failure to CONNECTION_ERROR', () {
-      final client = MockClient((req) async => throw Exception('down'));
-      expect(
-        () => YandexWebOAuth.exchangeCode(
+    test('keeps PKCE credentials out of transport errors and logs', () async {
+      final messages = <String>[];
+      YandexLoginSdk.onLog = (level, message, {error, stackTrace}) =>
+          messages.add('$message $error');
+      addTearDown(() => YandexLoginSdk.onLog = null);
+      final client = MockClient((req) async => throw Exception(req.body));
+      await expectLater(
+        YandexWebOAuth.exchangeCode(
           code: 'abc',
           clientId: 'cid',
-          codeVerifier: 'ver',
+          codeVerifier: 'test-verifier',
           httpClient: client,
         ),
         throwsA(
           isA<YandexAuthException>()
-              .having((e) => e.code, 'code', 'CONNECTION_ERROR'),
+              .having((e) => e.code, 'code', 'CONNECTION_ERROR')
+              .having((e) => e.toString(), 'message',
+                  isNot(contains('test-verifier'))),
         ),
       );
+      expect(messages.join(), isNot(contains('test-verifier')));
     });
 
     test('does not close a caller-supplied client', () async {

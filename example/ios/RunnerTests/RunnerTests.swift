@@ -15,6 +15,52 @@ import XCTest
 
 class RunnerTests: XCTestCase {
 
+  func testLegacyCacheClearsUnknownOwnerAndClientSwitchesOnly() throws {
+    let suite = UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    var clears = 0
+    func prepare(_ client: String) throws {
+      try LegacyLoginCache.prepare(
+        for: client, sdkVersion: "3.1.1", defaults: UserDefaults(suiteName: suite)!
+      ) { clears += 1 }
+    }
+
+    try prepare("a")
+    XCTAssertEqual(clears, 1)
+    try prepare("a")
+    XCTAssertEqual(clears, 1)
+    try prepare("b")
+    try prepare("b")
+    try prepare("a")
+    XCTAssertEqual(clears, 3)
+  }
+
+  func testLegacyCacheRetriesAfterFailedLogout() throws {
+    let suite = UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    // LoginSDK 3.2.0 reports version 3.0.2.
+    XCTAssertThrowsError(try LegacyLoginCache.prepare(
+      for: "a", sdkVersion: "3.0.2", defaults: defaults
+    ) { throw URLError(.unknown) })
+    var retried = false
+    try LegacyLoginCache.prepare(for: "a", sdkVersion: "3.0.2", defaults: defaults) {
+      retried = true
+    }
+    XCTAssertTrue(retried)
+  }
+
+  func testPerClientSDKKeepsItsOwnCache() throws {
+    for version in ["3.3.0", "3.10.0"] {
+      for client in ["a", "b"] {
+        try LegacyLoginCache.prepare(for: client, sdkVersion: version) {
+          XCTFail("SDK \(version) already isolates client caches")
+        }
+      }
+    }
+  }
+
   private func call(
     _ plugin: YandexLoginSdkPlugin,
     _ method: String,

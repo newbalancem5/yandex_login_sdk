@@ -70,6 +70,13 @@ abstract final class YandexWebOAuth {
       ),
     };
 
+    if (params['state'] != expectedState) {
+      YandexLog.error('signIn() state mismatch in OAuth callback');
+      throw const YandexAuthException(
+        'OAuth state mismatch — possible CSRF, result discarded',
+        code: 'STATE_MISMATCH',
+      );
+    }
     final error = params['error'];
     if (error != null) {
       if (error == 'access_denied') {
@@ -80,13 +87,6 @@ abstract final class YandexWebOAuth {
       throw YandexAuthException(
         params['error_description'] ?? 'Yandex OAuth error: $error',
         code: error,
-      );
-    }
-    if (params['state'] != expectedState) {
-      YandexLog.error('signIn() state mismatch in OAuth callback');
-      throw const YandexAuthException(
-        'OAuth state mismatch — possible CSRF, result discarded',
-        code: 'STATE_MISMATCH',
       );
     }
     final code = params['code'];
@@ -159,14 +159,14 @@ abstract final class YandexWebOAuth {
       );
     } on YandexAuthException {
       rethrow;
-    } catch (e, st) {
-      YandexLog.error('token exchange transport failure',
-          error: e, stackTrace: st);
-      throw YandexAuthException(
-        'Network error exchanging the authorization code: $e',
+    } catch (_, st) {
+      const failure = YandexAuthException(
+        'Network error exchanging the authorization code',
         code: 'CONNECTION_ERROR',
-        details: e,
       );
+      YandexLog.error('token exchange transport failure',
+          error: failure, stackTrace: st);
+      throw failure;
     } finally {
       if (httpClient == null) client.close();
     }

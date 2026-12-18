@@ -84,9 +84,16 @@ jobs:
         working-directory: example
         run: flutter build web --release
 
+      - name: Test OAuth popup messages
+        run: flutter test --platform chrome test/yandex_login_sdk_popup_test.dart
+
   build-ios:
-    name: Build example (iOS)
+    name: Build and test iOS (${{ matrix.manager }})
     runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        manager: [SwiftPM, CocoaPods]
     steps:
       - uses: actions/checkout@v4
 
@@ -95,6 +102,23 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Select iOS dependency manager
+        run: |
+          if [ "${{ matrix.manager }}" = SwiftPM ]; then
+            flutter config --enable-swift-package-manager
+          else
+            flutter config --no-enable-swift-package-manager
+          fi
+
       - name: Build example (no codesign)
         working-directory: example
         run: flutter build ios --debug --no-codesign
+
+      - name: Run iOS plugin tests
+        working-directory: example/ios
+        run: |
+          device=$(xcrun simctl list devices available -j | jq -er '
+            [.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          xcodebuild test -workspace Runner.xcworkspace -scheme Runner \
+            -destination "platform=iOS Simulator,id=$device" \
+            -parallel-testing-enabled NO -only-testing:RunnerTests
