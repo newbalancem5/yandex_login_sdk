@@ -35,7 +35,8 @@
 			<string>YandexLoginSDK</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<!-- Replace with yx<your_yandex_oauth_client_id> -->
+				<!-- The offline iOS login test uses this all-zero client ID.
+				     For real sign-in, keep "yx" and replace the zeros with your Yandex OAuth client ID. -->
 				<string>yx00000000000000000000000000000000</string>
 			</array>
 		</dict>
