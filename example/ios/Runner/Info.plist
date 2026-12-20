@@ -36,7 +36,7 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<!-- Replace with yx<your_yandex_oauth_client_id> -->
-				<string>yxREPLACE_WITH_YOUR_CLIENT_ID</string>
+				<string>yx00000000000000000000000000000000</string>
 			</array>
 		</dict>
 	</array>

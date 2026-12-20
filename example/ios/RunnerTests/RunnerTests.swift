@@ -1,19 +1,150 @@
+import AuthenticationServices
 import Flutter
 import UIKit
 import XCTest
+import YandexLoginSDK
 
 @testable import yandex_login_sdk
 
-// Unit tests for the method-call dispatch of the Swift plugin layer. The
-// happy path of signIn needs a real Yandex OAuth client and user interaction,
-// so it is covered manually via the example app; these tests pin down the
-// branches that are reachable without it.
+// Exercise the plugin and the real SDK without a user account.
 //
 // Run with `xcodebuild test -workspace Runner.xcworkspace -scheme Runner
 // -destination 'platform=iOS Simulator,name=<device>'` from `example/ios/`
 // after a `flutter build ios --simulator --debug`.
 
+private final class LoginResponses: URLProtocol {
+  override class func canInit(with request: URLRequest) -> Bool { true }
+
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+  override func startLoading() {
+    let url = request.url!
+    let data: String
+    switch url.absoluteString {
+    case "https://oauth.yandex.ru/token": data = #"{"access_token":"test-token"}"#
+    case "https://login.yandex.ru/info": data = "test-jwt"
+    default:
+      client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
+      return
+    }
+    let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    client?.urlProtocol(self, didLoad: Data(data.utf8))
+    client?.urlProtocolDidFinishLoading(self)
+  }
+
+  override func stopLoading() {}
+}
+
 class RunnerTests: XCTestCase {
+
+  // Let the real SDK activate, create PKCE state and process redirects.
+  @MainActor
+  func testRedirectFailureReleasesLoginAndIgnoresStaleCallbacks() throws {
+    let client = String(repeating: "0", count: 32)
+    let scheme = "yx" + client
+    let types = Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]]
+    try XCTSkipUnless(types?.contains {
+      ($0["CFBundleURLSchemes"] as? [String])?.contains(scheme) == true
+    } == true, "The example has been configured with a custom client ID")
+    let start = try XCTUnwrap(class_getInstanceMethod(
+      ASWebAuthenticationSession.self, #selector(ASWebAuthenticationSession.start)))
+    let stub: @convention(block) (ASWebAuthenticationSession) -> Bool = { _ in true }
+    let replacement = imp_implementationWithBlock(stub)
+    let original = method_setImplementation(start, replacement)
+    defer {
+      method_setImplementation(start, original)
+      imp_removeBlock(replacement)
+    }
+
+    let plugin = YandexLoginSdkPlugin()
+    let sdk = YandexLoginSDK.shared
+    try sdk.logout()
+    sdk.add(observer: plugin)
+    defer {
+      sdk.remove(observer: plugin)
+      try? sdk.logout()
+    }
+    var results: [String] = []
+    let login = FlutterMethodCall(methodName: "signIn", arguments: [
+      "clientId": client, "strategy": "webOnly"
+    ])
+    let record: FlutterResult = { results.append(self.errorCode($0) ?? "unexpected") }
+    plugin.handle(login, result: record)
+    XCTAssertTrue(results.isEmpty)
+    let first = try XCTUnwrap(sdk.getLatestState())
+    XCTAssertEqual(errorCode(call(YandexLoginSdkPlugin(), "signIn", login.arguments)), "BUSY")
+    let denied = try XCTUnwrap(URL(string:
+      "\(scheme):///auth/finish?error=access_denied&state=\(first)"))
+    XCTAssertFalse(YandexLoginSdkPlugin.handle(openURL:
+      URL(string: "\(scheme):///auth/finish?error=access_denied&state=other")!))
+    for query in ["error=access_denied", "state=other&state=\(first)&error=access_denied"] {
+      XCTAssertFalse(YandexLoginSdkPlugin.handle(openURL:
+        URL(string: "\(scheme):///auth/finish?\(query)")!))
+    }
+    XCTAssertTrue(results.isEmpty)
+    XCTAssertTrue(YandexLoginSdkPlugin.handle(openURL: denied))
+    XCTAssertEqual(results, ["CANCELLED"])
+
+    plugin.handle(login, result: record)
+    let second = try XCTUnwrap(sdk.getLatestState())
+    XCTAssertNotEqual(first, second)
+    XCTAssertFalse(YandexLoginSdkPlugin.handle(openURL: denied))
+    XCTAssertEqual(results, ["CANCELLED"])
+    let failed = try XCTUnwrap(URL(string:
+      "\(scheme):///auth/finish?error=server_error&state=\(second)"))
+    XCTAssertTrue(plugin.application(UIApplication.shared, open: failed))
+    XCTAssertEqual(results, ["CANCELLED", "SDK_ERROR"])
+    XCTAssertFalse(YandexLoginSdkPlugin.handle(openURL: failed))
+
+    // Route a Universal Link through the example's actual FlutterSceneDelegate.
+    plugin.handle(login, result: record)
+    let third = try XCTUnwrap(sdk.getLatestState())
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first)
+    let activity = NSUserActivity(activityType: NSUserActivityTypeBrowsingWeb)
+    let path = "/auth/finish?platform=ios#state=\(third)&error=access_denied"
+    activity.webpageURL = URL(string: "https://example.org" + path)
+    XCTAssertFalse(YandexLoginSdkPlugin.handle(continue: activity))
+    activity.webpageURL = URL(string: "https://\(scheme).oauth.ru" + path)
+    scene.delegate?.scene?(scene, continue: activity)
+    XCTAssertEqual(results, ["CANCELLED", "SDK_ERROR", "CANCELLED"])
+
+    // Let LoginSDK perform both HTTP requests using local responses.
+    // LoginSDK creates a private session using URLSessionConfiguration.default.
+    let configuration = try XCTUnwrap(class_getClassMethod(
+      URLSessionConfiguration.self, #selector(getter: URLSessionConfiguration.default)))
+    let offline: @convention(block) (AnyObject) -> URLSessionConfiguration = { _ in
+      let config = URLSessionConfiguration.ephemeral
+      config.protocolClasses = [LoginResponses.self]
+      return config
+    }
+    let networkStub = imp_implementationWithBlock(offline)
+    let defaultConfig = method_setImplementation(configuration, networkStub)
+    defer {
+      method_setImplementation(configuration, defaultConfig)
+      imp_removeBlock(networkStub)
+    }
+    let completed = expectation(description: "LoginSDK exchanged the code exactly once")
+    let expected = ["token": "test-token", "jwt": "test-jwt"]
+    var received: Any?
+    plugin.handle(login) { value in
+      received = value
+      completed.fulfill()
+    }
+    let state = try XCTUnwrap(sdk.getLatestState())
+    let success = try XCTUnwrap(URL(string:
+      "\(scheme):///auth/finish?platform=ios&code=test-code&state=\(state)"))
+    XCTAssertTrue(YandexLoginSdkPlugin.handle(openURL: success))
+    XCTAssertFalse(YandexLoginSdkPlugin.handle(openURL: success))
+    wait(for: [completed], timeout: 5)
+    if let error = received as? FlutterError {
+      return XCTFail("LoginSDK returned \(error.code): \(error.message ?? "")")
+    }
+    XCTAssertEqual(received as? [String: String], expected)
+    // A cached result completes synchronously without another redirect.
+    XCTAssertEqual(call(plugin, "signIn", login.arguments) as? [String: String], expected)
+    XCTAssertFalse(YandexLoginSdkPlugin.handle(openURL: success))
+  }
 
   func testLegacyCacheClearsUnknownOwnerAndClientSwitchesOnly() throws {
     let suite = UUID().uuidString

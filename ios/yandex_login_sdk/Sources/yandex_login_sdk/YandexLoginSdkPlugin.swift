@@ -24,17 +24,12 @@ enum LegacyLoginCache {
 }
 
 /// Flutter plugin wrapping the official Yandex `YandexLoginSDK` (iOS).
-///
-/// Apps that use the modern `UISceneDelegate` lifecycle (default for projects
-/// created with Flutter 3+) must forward URL callbacks from their
-/// `SceneDelegate.scene(_:openURLContexts:)` to
-/// `YandexLoginSdkPlugin.handle(openURL:)`. AppDelegate-only apps don't need
-/// any extra wiring — the plugin registers itself as a `FlutterApplicationLifeCycleDelegate`.
 public class YandexLoginSdkPlugin: NSObject, FlutterPlugin {
 
     // The SDK singleton broadcasts results to every registered Flutter engine.
     private static weak var signingIn: YandexLoginSdkPlugin?
     private var pendingResult: FlutterResult?
+    private var redirect: (clientID: String, state: String)?
     private var channel: FlutterMethodChannel?
     private var loggingEnabled = false
 
@@ -46,6 +41,14 @@ public class YandexLoginSdkPlugin: NSObject, FlutterPlugin {
         let instance = YandexLoginSdkPlugin()
         instance.channel = channel
         registrar.addMethodCallDelegate(instance, channel: channel)
+        // Older Flutter headers don't declare the scene protocol or registrar
+        // method. Declare conformance only when the engine provides both.
+        let addSceneDelegate = NSSelectorFromString("addSceneDelegate:")
+        if let sceneProtocol = NSProtocolFromString("FlutterSceneLifeCycleDelegate"),
+           (registrar as AnyObject).responds(to: addSceneDelegate) {
+            class_addProtocol(YandexLoginSdkPlugin.self, sceneProtocol)
+            _ = (registrar as AnyObject).perform(addSceneDelegate, with: instance)
+        }
         registrar.addApplicationDelegate(instance)
         YandexLoginSDK.shared.add(observer: instance)
     }
@@ -59,25 +62,62 @@ public class YandexLoginSdkPlugin: NSObject, FlutterPlugin {
         channel?.invokeMethod("log", arguments: ["level": level, "message": message])
     }
 
-    /// Forwards a URL callback to the underlying Yandex SDK. Call this from
-    /// your `SceneDelegate.scene(_:openURLContexts:)`:
-    ///
-    /// ```swift
-    /// func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
-    ///     for ctx in URLContexts {
-    ///         _ = YandexLoginSdkPlugin.handle(openURL: ctx.url)
-    ///     }
-    /// }
-    /// ```
+    /// Manual forwarding for custom scene delegates that bypass Flutter.
     @discardableResult
     public static func handle(openURL url: URL) -> Bool {
-        return YandexLoginSDK.shared.tryHandleOpenURL(url)
+        guard let owner = signingIn, let redirect = owner.redirect,
+              url.scheme == "yx" + redirect.clientID, (url.host ?? "").isEmpty,
+              url.path == "/auth/finish" else { return false }
+        return owner.handleRedirect(url.query) {
+            try YandexLoginSDK.shared.handleOpenURL(url)
+        }
     }
 
     /// Forwards a Universal Link callback to the underlying Yandex SDK.
     @discardableResult
     public static func handle(continue userActivity: NSUserActivity) -> Bool {
-        return YandexLoginSDK.shared.tryHandleUserActivity(userActivity)
+        guard let owner = signingIn, let redirect = owner.redirect,
+              userActivity.activityType == NSUserActivityTypeBrowsingWeb,
+              let url = userActivity.webpageURL, url.scheme == "https",
+              url.path == "/auth/finish" else { return false }
+        let test = Bundle.main.object(forInfoDictionaryKey: "YandexLoginSDKUseTestEnvironment") as? Bool ?? false
+        let domain = test ? "oauth-test.ru" : "oauth.ru"
+        guard url.host == "yx\(redirect.clientID).\(domain)" else { return false }
+        return owner.handleRedirect(url.fragment) {
+            try YandexLoginSDK.shared.handleUserActivity(userActivity)
+        }
+    }
+
+    // LoginSDK 3.1/3.2 retains previous states and throws on OAuth errors
+    // before notifying observers. Only the current request can finish here.
+    private func handleRedirect(_ parameters: String?, forward: () throws -> Void) -> Bool {
+        guard let parameters, let redirect else { return false }
+        let components = URLComponents(string: "?" + parameters)
+        let states = components?.queryItems?.filter { $0.name == "state" } ?? []
+        guard states.count == 1, states[0].value == redirect.state else { return false }
+
+        // A successful forward starts asynchronous token exchange. Ignore
+        // duplicate callbacks until the SDK observer delivers its result.
+        self.redirect = nil
+        do {
+            try forward()
+        } catch {
+            let cancelled = Self.isCancellation(error)
+            takePendingResult()?(FlutterError(
+                code: cancelled ? "CANCELLED" : "SDK_ERROR",
+                message: cancelled ? "Sign-in cancelled" : "Invalid Yandex sign-in response",
+                details: nil
+            ))
+        }
+        return true
+    }
+
+    private func takePendingResult() -> FlutterResult? {
+        guard let pending = pendingResult else { return nil }
+        Self.signingIn = nil
+        pendingResult = nil
+        redirect = nil
+        return pending
     }
 
     public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -141,9 +181,12 @@ public class YandexLoginSdkPlugin: NSObject, FlutterPlugin {
                 customValues: nil,
                 authorizationStrategy: strategy
             )
+            // A cached login may already have completed synchronously.
+            if pendingResult != nil, let state = sdk.getLatestState() {
+                redirect = (clientId, state)
+            }
         } catch {
-            Self.signingIn = nil
-            pendingResult = nil
+            _ = takePendingResult()
             nativeLog("error", "authorize failed to start: \(error.localizedDescription)")
             result(FlutterError(code: "SDK_ERROR", message: error.localizedDescription, details: nil))
         }
@@ -180,7 +223,8 @@ public class YandexLoginSdkPlugin: NSObject, FlutterPlugin {
             break
         }
         if let sdkError = error as? YandexLoginSDKError,
-           sdkError.message.contains("closed the view controller") {
+           (sdkError.message.contains("closed the view controller") ||
+            sdkError.message == "Got an error in response URL parameters.\n- error: access_denied") {
             return true
         }
         let desc = nsError.localizedDescription.lowercased()
@@ -194,7 +238,7 @@ public class YandexLoginSdkPlugin: NSObject, FlutterPlugin {
         open url: URL,
         options: [UIApplication.OpenURLOptionsKey: Any] = [:]
     ) -> Bool {
-        return YandexLoginSDK.shared.tryHandleOpenURL(url)
+        return Self.handle(openURL: url)
     }
 
     public func application(
@@ -202,15 +246,25 @@ public class YandexLoginSdkPlugin: NSObject, FlutterPlugin {
         continue userActivity: NSUserActivity,
         restorationHandler: @escaping ([Any]) -> Void
     ) -> Bool {
-        return YandexLoginSDK.shared.tryHandleUserActivity(userActivity)
+        return Self.handle(continue: userActivity)
+    }
+
+    // MARK: - FlutterSceneLifeCycleDelegate selectors (when available)
+
+    @objc(scene:openURLContexts:)
+    public func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) -> Bool {
+        contexts.contains { Self.handle(openURL: $0.url) }
+    }
+
+    @objc(scene:continueUserActivity:)
+    public func scene(_ scene: UIScene, continue activity: NSUserActivity) -> Bool {
+        Self.handle(continue: activity)
     }
 }
 
 extension YandexLoginSdkPlugin: YandexLoginSDKObserver {
     public func didFinishLogin(with result: Result<LoginResult, Error>) {
-        guard let pending = pendingResult else { return }
-        Self.signingIn = nil
-        pendingResult = nil
+        guard let pending = takePendingResult() else { return }
         switch result {
         case .success(let loginResult):
             nativeLog("debug", "sign-in succeeded")

@@ -97,9 +97,12 @@ declare the schemes it queries:
 </array>
 ```
 
-**`ios/Runner/SceneDelegate.swift`** — forward URL callbacks (only required
-for projects using the modern scene-based lifecycle, which is the default
-for Flutter 3+):
+**iOS callbacks.** Standard `FlutterAppDelegate` apps and Flutter versions
+that provide `FlutterSceneDelegate` with plugin scene registration receive
+callbacks automatically. Existing manual forwarding still works.
+
+If your custom scene delegate bypasses Flutter, forward both URL schemes and
+Universal Links. Keep your existing handler for links the plugin declines.
 
 ```swift
 import Flutter
@@ -108,25 +111,28 @@ import yandex_login_sdk
 
 class SceneDelegate: FlutterSceneDelegate {
   override func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
-    var handled = false
-    for ctx in URLContexts {
-      if YandexLoginSdkPlugin.handle(openURL: ctx.url) { handled = true }
-    }
-    if !handled {
+    if !URLContexts.contains(where: { YandexLoginSdkPlugin.handle(openURL: $0.url) }) {
       super.scene(scene, openURLContexts: URLContexts)
+    }
+  }
+
+  override func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+    if !YandexLoginSdkPlugin.handle(continue: userActivity) {
+      super.scene(scene, continue: userActivity)
     }
   }
 }
 ```
 
-`AppDelegate.swift` needs no changes — the plugin registers itself as a
-`FlutterApplicationLifeCycleDelegate` and intercepts AppDelegate callbacks
-automatically (used as a backup for non-scene-based apps).
+An `access_denied` redirect with the current OAuth state completes
+`signIn()` with `YandexAuthCancelledException`. You can retry immediately.
+Returning to the app without a callback does not cancel a pending login.
 
 The plugin targets iOS 13.0. Your Flutter version may require a higher
-deployment target. CocoaPods uses YandexLoginSDK 3.1.x. Swift Package Manager
-accepts 3.1.x and 3.2.x because 3.3.0 requires iOS 15 in the plugin target
-itself, even when the host app already targets iOS 15.
+deployment target. Reading the current OAuth state requires YandexLoginSDK
+3.1.1 or later. CocoaPods uses `~> 3.1.1` and Swift Package Manager uses
+`>=3.1.1, <3.3.0`. Version 3.3.0 requires iOS 15 in the plugin target.
+If your Podfile.lock pins 3.1.0, run `pod update YandexLoginSDK` in `ios/`.
 
 Keep both `LSApplicationQueriesSchemes` entries and register a
 `yx<client_id>` URL scheme for each OAuth client.
@@ -382,7 +388,7 @@ Android. Local-only — no server-side revocation. See
 
 | Exception                          | When                                              |
 |-----------------------------------|---------------------------------------------------|
-| `YandexAuthCancelledException`     | User dismissed the auth sheet                     |
+| `YandexAuthCancelledException`     | User dismissed the auth sheet or denied access    |
 | `YandexAuthInProgressException`    | `signIn` called while another sign-in is running  |
 | `YandexAuthUnsupportedException`   | Plugin not available on this platform             |
 | `YandexAuthInvalidTokenException`  | `getUserInfo` / `getJwt` got HTTP 401 (expired/revoked token) |
@@ -398,6 +404,11 @@ malformed body), exception types and `YandexUserInfo.fromJson` edge cases.
 Coverage is reported to
 [Coveralls](https://coveralls.io/github/newbalancem5/yandex_login_sdk) on every
 push and pull request.
+
+The iOS simulator tests exercise the native SDK using a placeholder client
+ID, simulated browser redirects and local token and JWT responses. They
+check cancellation, retry, stale callbacks and cached sign-in. Changing the
+example's all-zero URL scheme to a real client ID skips this offline test.
 
 ### Running tests locally
 
