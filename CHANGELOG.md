@@ -1,3 +1,13 @@
+## Unreleased
+
+* iOS now completes a pending sign-in when Yandex rejects the redirect.
+  A matching `access_denied` returns `YandexAuthCancelledException` and allows
+  an immediate retry. Stale and duplicate redirects are ignored.
+* Flutter scene delegates now forward URL callbacks and Universal Links
+  automatically on engines with scene registration. Manual forwarding still works.
+* The minimum native YandexLoginSDK version is 3.1.1 for access to the current
+  OAuth state. The iOS 13 deployment target and public Dart API are unchanged.
+
 ## 1.0.3
 
 * SwiftPM now resolves YandexLoginSDK `>=3.1.0, <3.3.0` to keep the plugin's

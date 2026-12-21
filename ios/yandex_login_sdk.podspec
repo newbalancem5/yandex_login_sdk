@@ -18,7 +18,7 @@ and falls back to ASWebAuthenticationSession (iOS 13+) or SFSafariViewController
   s.source_files     = 'yandex_login_sdk/Sources/yandex_login_sdk/**/*.swift'
   s.resource_bundles = { 'yandex_login_sdk_privacy' => ['yandex_login_sdk/Sources/yandex_login_sdk/PrivacyInfo.xcprivacy'] }
   s.dependency 'Flutter'
-  s.dependency 'YandexLoginSDK', '~> 3.1.0'
+  s.dependency 'YandexLoginSDK', '~> 3.1.1'
   s.platform = :ios, '13.0'
 
   s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES', 'EXCLUDED_ARCHS[sdk=iphonesimulator*]' => 'i386' }
