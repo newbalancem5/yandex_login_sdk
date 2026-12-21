@@ -21,9 +21,9 @@ web it runs the OAuth 2.0 **Authorization Code + PKCE** flow in a popup.
 - ✅ `signOut()` to clear local sign-in state
 - ✅ **100% Dart test coverage**, every commit verified by CI
 
-> **Status:** v1.0.3. Android tested in production; iOS code complete but not
-> yet field-tested by the maintainer (no Apple Developer account at the time
-> of release). Reports/PRs welcome.
+> Yandex sign-in has been tested in production on **Android**.
+> On **iOS**, sign-in succeeded on a physical iPhone with version `1.0.3`
+> from pub.dev. See [iOS verification](#ios-verification) for details.
 
 ## Setup
 
@@ -405,10 +405,18 @@ Coverage is reported to
 [Coveralls](https://coveralls.io/github/newbalancem5/yandex_login_sdk) on every
 push and pull request.
 
-The iOS simulator tests exercise the native SDK using a placeholder client
-ID, simulated browser redirects and local token and JWT responses. They
-check cancellation, retry, stale callbacks and cached sign-in. Changing the
-example's all-zero URL scheme to a real client ID skips this offline test.
+### iOS verification
+
+- **Physical iPhone** — the manual check covered successful sign-in with
+  `yandex_login_sdk` version `1.0.3` from pub.dev.
+- **iOS Simulator** — the callback fixes for `1.0.4` passed all 10 tests
+  with both CocoaPods (YandexLoginSDK 3.1.1) and SwiftPM (YandexLoginSDK
+  3.2.0). The tests cover denial of access, immediate retry, stale and
+  duplicate callbacks, Universal Links, token exchange and cached sign-in.
+
+The offline sign-in test uses the native SDK with simulated redirects and
+local token and JWT responses. Replacing the example's all-zero client ID
+in `Info.plist` skips this test.
 
 ### Running tests locally
 
