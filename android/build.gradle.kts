@@ -1,5 +1,5 @@
 group = "io.github.newbalancem5.yandex_login_sdk"
-version = "1.0.3"
+version = "1.0.4"
 
 allprojects {
     repositories {

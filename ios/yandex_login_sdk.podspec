@@ -4,7 +4,7 @@
 #
 Pod::Spec.new do |s|
   s.name             = 'yandex_login_sdk'
-  s.version          = '1.0.3'
+  s.version          = '1.0.4'
   s.summary          = 'Native Yandex LoginSDK wrapper for Flutter — SSO via installed Yandex apps with browser fallback'
   s.description      = <<-DESC
 A thin Flutter wrapper around the official Yandex LoginSDK for iOS and Android.

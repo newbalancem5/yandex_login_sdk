@@ -1,4 +1,4 @@
-## Unreleased
+## 1.0.4
 
 * iOS now completes a pending sign-in when Yandex rejects the redirect.
   A matching `access_denied` returns `YandexAuthCancelledException` and allows

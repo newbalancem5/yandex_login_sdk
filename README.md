@@ -41,7 +41,7 @@ You'll get a `client_id` (32-char hex string) — used in every step below.
 
 ```yaml
 dependencies:
-  yandex_login_sdk: ^1.0.3
+  yandex_login_sdk: ^1.0.4
 ```
 
 ### 3. Android setup
