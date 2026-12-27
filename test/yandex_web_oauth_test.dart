@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
@@ -8,6 +9,18 @@ import 'package:yandex_login_sdk/src/yandex_web_oauth.dart';
 import 'package:yandex_login_sdk/yandex_login_sdk.dart';
 
 void main() {
+  test('web exchange preserves timeout errors', () async {
+    await expectLater(
+        YandexWebOAuth.exchangeCode(
+          code: 'code',
+          clientId: 'client',
+          codeVerifier: 'verifier',
+          httpClient:
+              MockClient((_) async => throw TimeoutException('expired')),
+        ),
+        throwsA(isA<YandexAuthTimeoutException>()));
+  });
+
   group('generateRandomToken', () {
     test('is URL-safe, unpadded and unique', () {
       final a = YandexWebOAuth.generateRandomToken();

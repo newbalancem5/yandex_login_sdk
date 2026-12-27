@@ -140,10 +140,49 @@ class RunnerTests: XCTestCase {
     if let error = received as? FlutterError {
       return XCTFail("LoginSDK returned \(error.code): \(error.message ?? "")")
     }
-    XCTAssertEqual(received as? [String: String], expected)
+    let response = try XCTUnwrap(received as? [String: String])
+    XCTAssertEqual(response["token"], expected["token"])
+    XCTAssertEqual(response["jwt"], expected["jwt"])
+    let previous = try XCTUnwrap(response["recoveryId"])
     // A cached result completes synchronously without another redirect.
-    XCTAssertEqual(call(plugin, "signIn", login.arguments) as? [String: String], expected)
+    let cached = try XCTUnwrap(call(plugin, "signIn", login.arguments) as? [String: String])
+    XCTAssertEqual(cached["token"], expected["token"])
+    let current = try XCTUnwrap(cached["recoveryId"])
+    XCTAssertNotEqual(previous, current)
     XCTAssertFalse(YandexLoginSdkPlugin.handle(openURL: success))
+
+    func retry(_ id: String) -> [String: String] {
+      ["clientId": client, "strategy": "webOnly", "retryId": id]
+    }
+    XCTAssertEqual(errorCode(call(YandexLoginSdkPlugin(), "signIn", retry(previous))), "UNAUTHORIZED")
+    let report = try XCTUnwrap(call(plugin, "checkConfiguration", login.arguments) as? [String: Any])
+    XCTAssertEqual(report["platform"] as? String, "ios")
+    XCTAssertEqual(report["sdkVersion"] as? String, YandexLoginSDK.version)
+    XCTAssertEqual(report["errors"] as? [String], [])
+
+    // The current ID can evict the cache once and start a fresh authorization.
+    plugin.handle(FlutterMethodCall(methodName: "signIn", arguments: retry(current)), result: record)
+    let fresh = try XCTUnwrap(sdk.getLatestState())
+    XCTAssertNotEqual(fresh, state)
+    XCTAssertTrue(YandexLoginSdkPlugin.handle(openURL: try XCTUnwrap(URL(string:
+      "\(scheme):///auth/finish?error=access_denied&state=\(fresh)"))))
+    XCTAssertEqual(results, ["CANCELLED", "SDK_ERROR", "CANCELLED", "CANCELLED"])
+    XCTAssertEqual(errorCode(call(plugin, "signIn", retry(current))), "UNAUTHORIZED")
+  }
+
+  func testConfigurationChecksSchemesForSelectedStrategy() {
+    let info: [String: Any] = [
+      "CFBundleURLTypes": [["CFBundleURLSchemes": ["other", "yxclient"]]],
+      "LSApplicationQueriesSchemes": ["primaryyandexloginsdk"]
+    ]
+    XCTAssertEqual(YandexLoginSdkPlugin.configurationErrors(
+      clientId: "client", webOnly: true, info: info), [])
+    XCTAssertEqual(YandexLoginSdkPlugin.configurationErrors(
+      clientId: "client", webOnly: false, info: info), ["MISSING_SECONDARY_QUERY_SCHEME"])
+    XCTAssertEqual(YandexLoginSdkPlugin.configurationErrors(
+      clientId: "client", webOnly: false, info: [:]), [
+        "MISSING_URL_SCHEME", "MISSING_PRIMARY_QUERY_SCHEME", "MISSING_SECONDARY_QUERY_SCHEME"
+      ])
   }
 
   func testLegacyCacheClearsUnknownOwnerAndClientSwitchesOnly() throws {

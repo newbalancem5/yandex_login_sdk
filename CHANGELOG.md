@@ -1,3 +1,16 @@
+## 1.1.0
+
+* Add `signInWithProfile()` and `YandexLoginSession` on Android, iOS and Web.
+* Add opt-in iOS recovery after a profile HTTP 401. Set
+  `retryOnInvalidToken: true` to retry once while the rejected login is
+  still current. The existing `signIn()` and `getUserInfo()` APIs are unchanged.
+* Add `checkConfiguration()` for local platform checks. Android reports
+  invalid host activities and manifest settings through the plugin.
+* Add typed timeout, connection, configuration and blocked-popup errors.
+  Existing handlers for `YandexAuthException` continue to catch these errors.
+* Keep the iOS 13 deployment target and existing native SDK ranges for
+  CocoaPods and SwiftPM.
+
 ## 1.0.4
 
 * iOS now completes a pending sign-in when Yandex rejects the redirect.

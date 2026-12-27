@@ -1,5 +1,5 @@
 group = "io.github.newbalancem5.yandex_login_sdk"
-version = "1.0.4"
+version = "1.1.0"
 
 allprojects {
     repositories {
@@ -26,10 +26,13 @@ project.extensions.configure(org.jetbrains.kotlin.gradle.dsl.KotlinAndroidProjec
     }
 }
 
+val authSdkVersion = "3.3.0"
+
 android {
     namespace = "io.github.newbalancem5.yandex_login_sdk"
 
     compileSdk = 36
+    buildFeatures { buildConfig = true }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -47,6 +50,7 @@ android {
 
     defaultConfig {
         minSdk = 24
+        buildConfigField("String", "YANDEX_SDK_VERSION", "\"$authSdkVersion\"")
         // Defaults so this module's own unit-test manifest merge succeeds —
         // the authsdk manifest needs these placeholders. Consumer apps are
         // unaffected: their app-level merge uses the app's own placeholders.
@@ -73,7 +77,7 @@ android {
 
 dependencies {
     implementation("androidx.fragment:fragment:1.8.5")
-    implementation("com.yandex.android:authsdk:3.3.0")
+    implementation("com.yandex.android:authsdk:$authSdkVersion")
 
     testImplementation("org.jetbrains.kotlin:kotlin-test")
     testImplementation("org.mockito:mockito-core:5.0.0")

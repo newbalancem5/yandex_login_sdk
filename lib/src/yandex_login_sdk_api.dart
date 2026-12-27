@@ -7,7 +7,9 @@ import 'package:http/http.dart' as http;
 import '../yandex_login_sdk_platform_interface.dart';
 import 'yandex_auth_exception.dart';
 import 'yandex_log.dart';
+import 'yandex_login_configuration.dart';
 import 'yandex_login_result.dart';
+import 'yandex_login_session.dart';
 import 'yandex_login_strategy.dart';
 import 'yandex_user_info.dart';
 
@@ -38,6 +40,77 @@ abstract final class YandexLoginSdk {
 
   /// Currently installed log handler.
   static YandexLogHandler? get onLog => YandexLog.handler;
+
+  /// Inspects the host setup without starting sign-in, opening a browser,
+  /// contacting Yandex, or changing the cached login.
+  static Future<YandexLoginConfiguration> checkConfiguration({
+    required String clientId,
+    YandexLoginStrategy strategy = YandexLoginStrategy.auto,
+  }) async {
+    final platform = YandexLoginSdkPlatform.instance;
+    if (platform is! YandexConfigurationProvider) {
+      throw const YandexAuthUnsupportedException();
+    }
+    final report = await (platform as YandexConfigurationProvider)
+        .checkConfiguration(clientId: clientId, strategy: strategy);
+    if (clientId.isNotEmpty &&
+        clientId.trim() == clientId &&
+        clientId != 'REPLACE_WITH_YOUR_CLIENT_ID' &&
+        clientId != '00000000000000000000000000000000') {
+      return report;
+    }
+    return YandexLoginConfiguration(
+      platform: report.platform,
+      sdkVersion: report.sdkVersion,
+      errors: ['INVALID_CLIENT_ID', ...report.errors],
+      warnings: report.warnings,
+    );
+  }
+
+  /// Signs in and loads the profile. [httpClient] and [timeout] apply to
+  /// each profile request only. A supplied client remains open.
+  ///
+  /// On iOS [retryOnInvalidToken] allows one interactive retry after a
+  /// profile HTTP 401, provided the same native login is still current.
+  /// Other errors propagate without clearing the cache or opening new UI.
+  static Future<YandexLoginSession> signInWithProfile({
+    required String clientId,
+    YandexLoginStrategy strategy = YandexLoginStrategy.auto,
+    bool retryOnInvalidToken = false,
+    http.Client? httpClient,
+    Duration? timeout,
+  }) async {
+    final platform = YandexLoginSdkPlatform.instance;
+    final login = await signIn(clientId: clientId, strategy: strategy);
+    Future<YandexLoginSession> load(YandexLoginResult result) async {
+      final user = await getUserInfo(
+        token: result.token,
+        httpClient: httpClient,
+        timeout: timeout,
+      );
+      if (user.id.isEmpty ||
+          (user.clientId.isNotEmpty && user.clientId != clientId)) {
+        throw const YandexAuthException(
+          'Missing user ID or unexpected OAuth client in profile',
+          code: 'BAD_RESPONSE',
+        );
+      }
+      return YandexLoginSession(result: result, user: user);
+    }
+
+    try {
+      return await load(login);
+    } on YandexAuthInvalidTokenException {
+      if (!retryOnInvalidToken || platform is! YandexLoginRecovery) rethrow;
+      final fresh = await (platform as YandexLoginRecovery).retryRejectedLogin(
+        rejected: login,
+        clientId: clientId,
+        strategy: strategy,
+      );
+      if (fresh == null) rethrow;
+      return load(fresh);
+    }
+  }
 
   /// Triggers Yandex authorization.
   ///
@@ -265,19 +338,17 @@ abstract final class YandexLoginSdk {
       if (response.statusCode == 200) return response.body;
     } on TimeoutException catch (e, st) {
       final duration = e.duration ?? timeout;
-      final failure = YandexAuthException(
+      final failure = YandexAuthTimeoutException(
         duration == null
             ? 'Yandex /info request timed out'
             : 'Yandex /info request timed out after ${duration.inMilliseconds} ms',
-        code: 'TIMEOUT',
       );
       YandexLog.error('$what() timed out', error: failure, stackTrace: st);
       throw failure;
     } catch (_, st) {
       // Client errors may include the full URI (jwt_secret) or request headers.
-      const failure = YandexAuthException(
+      const failure = YandexAuthConnectionException(
         'Network error calling Yandex /info',
-        code: 'CONNECTION_ERROR',
       );
       YandexLog.error('$what() transport failure',
           error: failure, stackTrace: st);

@@ -18,6 +18,8 @@ web it runs the OAuth 2.0 **Authorization Code + PKCE** flow in a popup.
 - ✅ Cancellation surfaced as a typed exception
 - ✅ Returns the OAuth `access_token` (and JWT on iOS, `expires_in` on Android/Web)
 - ✅ Fetch the user profile (`getUserInfo`) and a cross-platform JWT (`getJwt`) — pure Dart
+- ✅ Sign in and load a profile in one call with `signInWithProfile()`
+- ✅ Check local Android, iOS and Web settings with `checkConfiguration()`
 - ✅ `signOut()` to clear local sign-in state
 - ✅ **100% Dart test coverage**, every commit verified by CI
 
@@ -41,7 +43,7 @@ You'll get a `client_id` (32-char hex string) — used in every step below.
 
 ```yaml
 dependencies:
-  yandex_login_sdk: ^1.0.4
+  yandex_login_sdk: ^1.1.0
 ```
 
 ### 3. Android setup
@@ -131,7 +133,7 @@ Returning to the app without a callback does not cancel a pending login.
 The plugin targets iOS 13.0. Your Flutter version may require a higher
 deployment target. Reading the current OAuth state requires YandexLoginSDK
 3.1.1 or later. CocoaPods uses `~> 3.1.1` and Swift Package Manager uses
-`>=3.1.1, <3.3.0`. Version 3.3.0 requires iOS 15 in the plugin target.
+`>=3.1.1, <3.3.0`. Versions 3.3.0 and 3.4.0 require iOS 15 in the plugin target.
 If your Podfile.lock pins 3.1.0, run `pod update YandexLoginSDK` in `ios/`.
 
 Keep both `LSApplicationQueriesSchemes` entries and register a
@@ -189,11 +191,12 @@ import 'package:yandex_login_sdk/yandex_login_sdk.dart';
 
 Future<void> signIn() async {
   try {
-    final result = await YandexLoginSdk.signIn(
+    final session = await YandexLoginSdk.signInWithProfile(
       clientId: 'your_yandex_oauth_client_id',
+      timeout: const Duration(seconds: 15),
       // strategy: YandexLoginStrategy.webOnly, // skip installed Yandex apps
     );
-    final user = await YandexLoginSdk.getUserInfo(token: result.token);
+    final user = session.user;
     print('Signed in as ${user.displayName ?? user.login}');
   } on YandexAuthCancelledException {
     // User dismissed the sheet — no need to show an error.
@@ -206,6 +209,62 @@ Future<void> signIn() async {
   }
 }
 ```
+
+Use `signIn()` alone when you only need the token or want to handle profile
+errors separately. Existing calls to `signIn()` and `getUserInfo()` still work.
+
+### Profile and retry behavior
+
+`signInWithProfile()` returns a `YandexLoginSession` with the original
+`result`, the matching `user`, and getters for `token`, `jwt`, `issuedAt`,
+`expiresIn` and `expiresAt`. It makes one profile request per login and
+does not request a JWT separately. The optional `timeout` applies to each
+profile request. A supplied `httpClient` remains open.
+
+On iOS, pass `retryOnInvalidToken: true` to allow a second sign-in prompt
+if the profile endpoint rejects the token with HTTP 401. The plugin clears
+the current native cache and retries once using the same client and strategy.
+A later login or sign-out invalidates the old attempt's permission to retry.
+Cancellation, network errors and a second 401 propagate to the caller.
+
+Recovery is off by default. Android and Web always propagate the 401 without
+starting another login. A failed profile request does not return a partial
+session. Use the two separate methods if you need to keep the login result
+when the profile request fails.
+
+### Check local configuration
+
+Run this separately from a sign-in button, for example on a diagnostics screen.
+On Web, call sign-in directly from a user gesture so the browser allows the popup.
+
+```dart
+final report = await YandexLoginSdk.checkConfiguration(clientId: clientId);
+if (!report.isValid) {
+  debugPrint(report.errors.join(', '));
+}
+for (final warning in report.warnings) {
+  debugPrint(warning);
+}
+```
+
+`isValid` means the local checks found no errors. Warnings are advisory.
+The check never signs in, clears a session or calls Yandex. It cannot verify
+the OAuth registration, the availability of the Web callback page or the
+delivery of a link on a device.
+
+| Platform | Code | What to check |
+|---|---|---|
+| All | `INVALID_CLIENT_ID` | Replace empty or example IDs and remove surrounding whitespace. |
+| iOS | `MISSING_URL_SCHEME` | Add `yx<client_id>` to `CFBundleURLSchemes`. |
+| iOS | `MISSING_PRIMARY_QUERY_SCHEME`, `MISSING_SECONDARY_QUERY_SCHEME` | Add the two Yandex schemes to `LSApplicationQueriesSchemes`. The `webOnly` strategy skips these checks. |
+| Android | `NO_ACTIVITY`, `NOT_FRAGMENT_ACTIVITY` | Attach the plugin to a `FlutterFragmentActivity`. |
+| Android | `INVALID_MANIFEST`, `INVALID_MANIFEST_CLIENT_ID`, `MISSING_OAUTH_HOST` | Check the merged manifest and Gradle placeholders. |
+| Android | `CLIENT_ID_MISMATCH` (warning) | A runtime override is allowed. Check the redirect filters generated from the manifest ID. |
+| Web | `INVALID_REDIRECT_URI`, `REDIRECT_ORIGIN_MISMATCH`, `INSECURE_REDIRECT_URI` | Use an absolute same-origin HTTPS URL without credentials or a fragment. HTTP is allowed on localhost and loopback. |
+
+`report.sdkVersion` is the declared dependency on Android, the SDK's own
+version string on iOS, and `null` on Web. YandexLoginSDK 3.2.0 reports
+`3.0.2` internally. Check Xcode's resolved packages for the build version.
 
 ### Login strategy
 
@@ -392,13 +451,16 @@ Android. Local-only — no server-side revocation. See
 | `YandexAuthInProgressException`    | `signIn` called while another sign-in is running  |
 | `YandexAuthUnsupportedException`   | Plugin not available on this platform             |
 | `YandexAuthInvalidTokenException`  | `getUserInfo` / `getJwt` got HTTP 401 (expired/revoked token) |
+| `YandexAuthTimeoutException`       | HTTP timeout (`TIMEOUT`) |
+| `YandexAuthConnectionException`    | HTTP transport failure (`CONNECTION_ERROR`) |
+| `YandexAuthConfigurationException` | Invalid sign-in configuration, such as a missing iOS URL scheme |
+| `YandexAuthPopupBlockedException`  | Web browser blocked the popup (`POPUP_BLOCKED`) |
 | `YandexAuthException`              | Any other SDK / configuration / network error     |
 
 ## Testing
 
-The Dart VM suite runs **117 unit tests** with **100 %** line coverage of
-the Dart files exercised on the VM. It covers
-every error branch in the method-channel implementation, the `getUserInfo` /
+The Dart VM suite covers session recovery, configuration reports,
+method-channel responses, the `getUserInfo` /
 `getJwt` HTTP paths (success, 401, server error, timeout, transport failure,
 malformed body), exception types and `YandexUserInfo.fromJson` edge cases.
 Coverage is reported to
@@ -409,10 +471,11 @@ push and pull request.
 
 - **Physical iPhone** — the manual check covered successful sign-in with
   `yandex_login_sdk` version `1.0.3` from pub.dev.
-- **iOS Simulator** — the callback fixes for `1.0.4` passed all 10 tests
+- **iOS Simulator** — version `1.1.0` passed all 11 tests
   with both CocoaPods (YandexLoginSDK 3.1.1) and SwiftPM (YandexLoginSDK
   3.2.0). The tests cover denial of access, immediate retry, stale and
-  duplicate callbacks, Universal Links, token exchange and cached sign-in.
+  duplicate callbacks, Universal Links, token exchange, cached sign-in,
+  configuration checks and recovery after a rejected token.
 
 The offline sign-in test uses the native SDK with simulated redirects and
 local token and JWT responses. Replacing the example's all-zero client ID

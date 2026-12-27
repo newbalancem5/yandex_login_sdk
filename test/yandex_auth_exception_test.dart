@@ -2,6 +2,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:yandex_login_sdk/yandex_login_sdk.dart';
 
 void main() {
+  test('popup errors keep the original error code and user gesture advice', () {
+    const error = YandexAuthPopupBlockedException();
+    expect(error, isA<YandexAuthException>());
+    expect(error.code, 'POPUP_BLOCKED');
+    expect(error.message, contains('user gesture'));
+  });
+
   group('YandexAuthException', () {
     test('renders message with code and details', () {
       const e = YandexAuthException(
