@@ -10,6 +10,39 @@ import 'package:yandex_login_sdk/yandex_login_sdk.dart';
 import 'package:yandex_login_sdk/yandex_login_sdk_web.dart';
 
 void main() {
+  test('diagnostics check the effective callback without opening a popup',
+      () async {
+    final platform = YandexLoginSdkWeb();
+    addTearDown(() => YandexLoginSdkWeb.redirectUriOverride = null);
+    Future<YandexLoginConfiguration> check() => platform.checkConfiguration(
+        clientId: 'client', strategy: YandexLoginStrategy.auto);
+    expect((await check()).isValid, isTrue);
+    YandexLoginSdkWeb.redirectUriOverride =
+        '${web.window.location.origin}/app/callback.html';
+    expect((await check()).errors, isEmpty);
+    YandexLoginSdkWeb.redirectUriOverride = 'http://example.org/callback.html';
+    expect((await check()).errors,
+        ['REDIRECT_ORIGIN_MISMATCH', 'INSECURE_REDIRECT_URI']);
+    YandexLoginSdkWeb.redirectUriOverride = '/missing-origin';
+    expect((await check()).errors, ['INVALID_REDIRECT_URI']);
+  });
+
+  test('a blocked popup raises a typed error and releases the login', () async {
+    final platform = YandexLoginSdkWeb();
+    final original = web.window.getProperty<JSFunction>('open'.toJS);
+    addTearDown(() => web.window.setProperty('open'.toJS, original));
+    web.window.setProperty(
+        'open'.toJS,
+        ((JSString url, JSString name, JSString options) => null as JSObject?)
+            .toJS);
+    for (var i = 0; i < 2; i++) {
+      await expectLater(
+          platform.signIn(clientId: 'client'),
+          throwsA(isA<YandexAuthPopupBlockedException>()
+              .having((e) => e.code, 'code', 'POPUP_BLOCKED')));
+    }
+  });
+
   test('only the popup at our origin can cancel an active login', () async {
     // Use a local iframe as the popup so no request leaves the test page.
     final frame = web.HTMLIFrameElement();

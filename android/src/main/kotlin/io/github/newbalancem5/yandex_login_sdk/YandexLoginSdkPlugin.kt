@@ -23,6 +23,8 @@ class YandexLoginSdkPlugin :
 
     private lateinit var channel: MethodChannel
     private var activity: FragmentActivity? = null
+    private var setupError: String? = "NO_ACTIVITY"
+    private var options: YandexAuthOptions? = null
     private var sdk: YandexAuthSdk? = null
     private var launcher: ActivityResultLauncher<YandexAuthLoginOptions>? = null
     private var pendingResult: Result? = null
@@ -39,12 +41,19 @@ class YandexLoginSdkPlugin :
 
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
         val act = binding.activity as? FragmentActivity
-            ?: throw IllegalStateException(
-                "yandex_login_sdk requires the host Activity to be a FragmentActivity " +
-                    "(use FlutterFragmentActivity in MainActivity.kt)."
-            )
+        if (act == null) {
+            failSetup("NOT_FRAGMENT_ACTIVITY")
+            return
+        }
         activity = act
         recreateSdk(act)
+    }
+
+    private fun failSetup(code: String) {
+        setupError = code
+        // A retained sign-in must also complete if reattachment fails.
+        pendingResult?.error("CONFIGURATION_ERROR", code, null)
+        pendingResult = null
     }
 
     /**
@@ -55,7 +64,18 @@ class YandexLoginSdkPlugin :
      */
     private fun recreateSdk(act: FragmentActivity) {
         launcher?.unregister()
-        sdk = YandexAuthSdk.create(YandexAuthOptions(act, loggingEnabled))
+        launcher = null
+        val authOptions = try {
+            // Reads the merged manifest. A missing client ID throws here.
+            YandexAuthOptions(act, loggingEnabled)
+        } catch (_: RuntimeException) {
+            options = null
+            failSetup("INVALID_MANIFEST")
+            return
+        }
+        options = authOptions
+        setupError = null
+        sdk = YandexAuthSdk.create(authOptions)
         launcher = act.activityResultRegistry.register(
             REGISTRY_KEY,
             sdk!!.contract,
@@ -81,15 +101,43 @@ class YandexLoginSdkPlugin :
         launcher?.unregister()
         launcher = null
         sdk = null
+        options = null
+        setupError = "NO_ACTIVITY"
         activity = null
     }
 
     override fun onMethodCall(call: MethodCall, result: Result) {
         when (call.method) {
+            "checkConfiguration" -> result.success(configurationReport(
+                call.argument<String>("clientId").orEmpty(),
+                options?.clientId, options?.oauthHost, setupError,
+            ))
             "signIn" -> handleSignIn(call, result)
             "signOut" -> handleSignOut(result)
             else -> result.notImplemented()
         }
+    }
+
+    internal fun configurationReport(
+        clientId: String, manifestId: String?, host: String?, setupError: String?,
+    ): Map<String, Any> {
+        val errors = mutableListOf<String>()
+        val warnings = mutableListOf<String>()
+        if (setupError != null) {
+            errors.add(setupError)
+        } else {
+            if (manifestId.isNullOrBlank() || manifestId == "REPLACE_WITH_YOUR_CLIENT_ID") {
+                errors.add("INVALID_MANIFEST_CLIENT_ID")
+            } else if (manifestId != clientId) {
+                // A runtime override is allowed, but intent filters use the manifest ID.
+                warnings.add("CLIENT_ID_MISMATCH")
+            }
+            if (host.isNullOrBlank()) errors.add("MISSING_OAUTH_HOST")
+        }
+        return mapOf(
+            "platform" to "android", "sdkVersion" to BuildConfig.YANDEX_SDK_VERSION,
+            "errors" to errors, "warnings" to warnings,
+        )
     }
 
     /**
@@ -111,7 +159,7 @@ class YandexLoginSdkPlugin :
             result.error("BUSY", "Another sign-in is in progress", null)
             return
         }
-        if (launcher == null) {
+        if (setupError == "NO_ACTIVITY") {
             result.error("NO_ACTIVITY", "Plugin is not attached to a FragmentActivity", null)
             return
         }
@@ -119,6 +167,10 @@ class YandexLoginSdkPlugin :
         if (nativeLogging != loggingEnabled) {
             loggingEnabled = nativeLogging
             activity?.let { recreateSdk(it) }
+        }
+        if (launcher == null) {
+            result.error("CONFIGURATION_ERROR", setupError, null)
+            return
         }
         // authsdk 3.2+ lets the login options override the manifest clientId
         // at runtime; blank/null falls back to the manifest value.

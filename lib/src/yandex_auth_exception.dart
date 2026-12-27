@@ -20,7 +20,7 @@ class YandexAuthCancelledException extends YandexAuthException {
 }
 
 /// Thrown when the plugin is invoked on a platform without native support
-/// (e.g. desktop/web). Use this signal to fall back to your own WebView flow.
+/// (e.g. desktop).
 class YandexAuthUnsupportedException extends YandexAuthException {
   const YandexAuthUnsupportedException()
       : super(
@@ -54,4 +54,30 @@ class YandexAuthInvalidTokenException extends YandexAuthException {
           'Yandex rejected the access token (HTTP 401)',
           code: 'UNAUTHORIZED',
         );
+}
+
+/// A request exceeded its deadline.
+class YandexAuthTimeoutException extends YandexAuthException {
+  const YandexAuthTimeoutException(super.message) : super(code: 'TIMEOUT');
+}
+
+/// The HTTP transport failed before receiving a response.
+class YandexAuthConnectionException extends YandexAuthException {
+  const YandexAuthConnectionException(super.message)
+      : super(code: 'CONNECTION_ERROR');
+}
+
+/// Invalid client or platform setup.
+class YandexAuthConfigurationException extends YandexAuthException {
+  const YandexAuthConfigurationException(super.message,
+      {required super.code, super.details});
+}
+
+/// The browser did not allow the OAuth popup to open.
+class YandexAuthPopupBlockedException extends YandexAuthException {
+  const YandexAuthPopupBlockedException()
+      : super(
+            'Authorization popup was blocked — call signIn() from a user '
+            'gesture (e.g. a button tap)',
+            code: 'POPUP_BLOCKED');
 }

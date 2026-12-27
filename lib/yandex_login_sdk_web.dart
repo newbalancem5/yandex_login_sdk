@@ -6,6 +6,7 @@ import 'package:web/web.dart' as web;
 
 import 'src/yandex_auth_exception.dart';
 import 'src/yandex_log.dart';
+import 'src/yandex_login_configuration.dart';
 import 'src/yandex_login_result.dart';
 import 'src/yandex_login_strategy.dart';
 import 'src/yandex_web_oauth.dart';
@@ -18,7 +19,8 @@ import 'yandex_login_sdk_platform_interface.dart';
 /// Requires a `yandex_auth_callback.html` page in the app's `web/` folder and
 /// a matching Redirect URI in the OAuth app settings — see the README's Web
 /// setup section.
-class YandexLoginSdkWeb extends YandexLoginSdkPlatform {
+class YandexLoginSdkWeb extends YandexLoginSdkPlatform
+    implements YandexConfigurationProvider {
   /// Marker prepended by the callback page to its `postMessage` payload.
   static const String _messagePrefix = 'yandex_login_sdk:';
 
@@ -26,6 +28,35 @@ class YandexLoginSdkWeb extends YandexLoginSdkPlatform {
   /// `<origin>/yandex_auth_callback.html`; set this before calling `signIn`
   /// when the app is deployed under a sub-path.
   static String? redirectUriOverride;
+
+  String get _redirectUri =>
+      redirectUriOverride ??
+      '${web.window.location.origin}/yandex_auth_callback.html';
+
+  @override
+  Future<YandexLoginConfiguration> checkConfiguration({
+    required String clientId,
+    required YandexLoginStrategy strategy,
+  }) async {
+    final uri = Uri.tryParse(_redirectUri);
+    final errors = <String>[];
+    if (uri == null ||
+        !['https', 'http'].contains(uri.scheme) ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasFragment) {
+      errors.add('INVALID_REDIRECT_URI');
+    } else {
+      if (uri.origin != web.window.location.origin) {
+        errors.add('REDIRECT_ORIGIN_MISMATCH');
+      }
+      if (uri.scheme != 'https' &&
+          !const ['localhost', '127.0.0.1', '::1'].contains(uri.host)) {
+        errors.add('INSECURE_REDIRECT_URI');
+      }
+    }
+    return YandexLoginConfiguration(platform: 'web', errors: errors);
+  }
 
   bool _inProgress = false;
 
@@ -40,7 +71,7 @@ class YandexLoginSdkWeb extends YandexLoginSdkPlatform {
   }) async {
     if (clientId.isEmpty) {
       YandexLog.error('signIn() called with empty clientId');
-      throw const YandexAuthException(
+      throw const YandexAuthConfigurationException(
         'clientId must not be empty',
         code: 'BAD_ARGS',
       );
@@ -65,13 +96,11 @@ class YandexLoginSdkWeb extends YandexLoginSdkPlatform {
   }
 
   Future<YandexLoginResult> _authorize(String clientId) async {
-    final redirectUri = redirectUriOverride ??
-        '${web.window.location.origin}/yandex_auth_callback.html';
     final state = YandexWebOAuth.generateRandomToken();
     final pkce = YandexWebOAuth.createPkcePair();
     final url = YandexWebOAuth.buildAuthorizeUrl(
       clientId: clientId,
-      redirectUri: redirectUri,
+      redirectUri: _redirectUri,
       state: state,
       codeChallenge: pkce.challenge,
     );
@@ -83,11 +112,7 @@ class YandexLoginSdkWeb extends YandexLoginSdkPlatform {
     );
     if (popup == null) {
       YandexLog.error('signIn() popup was blocked by the browser');
-      throw const YandexAuthException(
-        'Authorization popup was blocked — call signIn() from a user '
-        'gesture (e.g. a button tap)',
-        code: 'POPUP_BLOCKED',
-      );
+      throw const YandexAuthPopupBlockedException();
     }
 
     final payloadCompleter = Completer<String>();

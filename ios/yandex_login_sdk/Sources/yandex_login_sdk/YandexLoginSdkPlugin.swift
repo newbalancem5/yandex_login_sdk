@@ -28,6 +28,9 @@ public class YandexLoginSdkPlugin: NSObject, FlutterPlugin {
 
     // The SDK singleton broadcasts results to every registered Flutter engine.
     private static weak var signingIn: YandexLoginSdkPlugin?
+    // Shared across engines like LoginSDK's cache. A late HTTP 401 must never
+    // clear a newer login, even when both sign-ins use the same client ID.
+    private static var recoverable: (id: String, clientId: String)?
     private var pendingResult: FlutterResult?
     private var redirect: (clientID: String, state: String)?
     private var channel: FlutterMethodChannel?
@@ -122,6 +125,16 @@ public class YandexLoginSdkPlugin: NSObject, FlutterPlugin {
 
     public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
         switch call.method {
+        case "checkConfiguration":
+            let args = call.arguments as? [String: Any]
+            result([
+                "platform": "ios",
+                "sdkVersion": YandexLoginSDK.version,
+                "errors": Self.configurationErrors(
+                    clientId: args?["clientId"] as? String ?? "",
+                    webOnly: (args?["strategy"] as? String) == "webOnly"
+                )
+            ] as [String: Any])
         case "signIn":
             handleSignIn(call, result: result)
         case "signOut":
@@ -129,6 +142,26 @@ public class YandexLoginSdkPlugin: NSObject, FlutterPlugin {
         default:
             result(FlutterMethodNotImplemented)
         }
+    }
+
+    static func configurationErrors(
+        clientId: String, webOnly: Bool, info: [String: Any] = Bundle.main.infoDictionary ?? [:]
+    ) -> [String] {
+        var errors: [String] = []
+        let types = info["CFBundleURLTypes"] as? [[String: Any]] ?? []
+        if !types.contains(where: {
+            ($0["CFBundleURLSchemes"] as? [String])?.contains("yx" + clientId) == true
+        }) {
+            errors.append("MISSING_URL_SCHEME")
+        }
+        let schemes = info["LSApplicationQueriesSchemes"] as? [String] ?? []
+        if !webOnly && !schemes.contains("primaryyandexloginsdk") {
+            errors.append("MISSING_PRIMARY_QUERY_SCHEME")
+        }
+        if !webOnly && !schemes.contains("secondaryyandexloginsdk") {
+            errors.append("MISSING_SECONDARY_QUERY_SCHEME")
+        }
+        return errors
     }
 
     /// Clears the SDK's locally-cached login state.
@@ -140,6 +173,7 @@ public class YandexLoginSdkPlugin: NSObject, FlutterPlugin {
     /// cached result.
     private func handleSignOut(_ result: @escaping FlutterResult) {
         do {
+            Self.recoverable = nil
             try YandexLoginSDK.shared.logout()
             result(nil)
         } catch {
@@ -160,11 +194,18 @@ public class YandexLoginSdkPlugin: NSObject, FlutterPlugin {
             result(FlutterError(code: "BAD_ARGS", message: "clientId is required", details: nil))
             return
         }
-        let strategy: YandexLoginSDK.AuthorizationStrategy =
-            (args["strategy"] as? String) == "webOnly" ? .webOnly : .default
+        let retryId = args["retryId"] as? String
+        if let retryId,
+           Self.recoverable?.id != retryId || Self.recoverable?.clientId != clientId {
+            result(FlutterError(code: "UNAUTHORIZED", message: "Login is no longer current", details: nil))
+            return
+        }
+        let webOnly = (args["strategy"] as? String) == "webOnly"
+        let strategy: YandexLoginSDK.AuthorizationStrategy = webOnly ? .webOnly : .default
         loggingEnabled = (args["nativeLogging"] as? Bool) ?? false
         do {
             let sdk = YandexLoginSDK.shared
+            Self.recoverable = nil
             try sdk.activate(with: clientId, authorizationStrategy: strategy)
             guard let rootVC = Self.topViewController() else {
                 result(FlutterError(code: "NO_VC", message: "Root view controller not found", details: nil))
@@ -173,8 +214,18 @@ public class YandexLoginSdkPlugin: NSObject, FlutterPlugin {
             try LegacyLoginCache.prepare(for: clientId, sdkVersion: YandexLoginSDK.version) {
                 try sdk.logout()
             }
+            if retryId != nil { try sdk.logout() }
             Self.signingIn = self
-            pendingResult = result
+            pendingResult = { value in
+                guard var success = value as? [String: String] else {
+                    result(value)
+                    return
+                }
+                let id = UUID().uuidString
+                Self.recoverable = (id, clientId)
+                success["recoveryId"] = id
+                result(success)
+            }
             nativeLog("debug", "starting authorization (strategy=\(strategy))")
             try sdk.authorize(
                 with: rootVC,
@@ -188,7 +239,9 @@ public class YandexLoginSdkPlugin: NSObject, FlutterPlugin {
         } catch {
             _ = takePendingResult()
             nativeLog("error", "authorize failed to start: \(error.localizedDescription)")
-            result(FlutterError(code: "SDK_ERROR", message: error.localizedDescription, details: nil))
+            let errors = Self.configurationErrors(clientId: clientId, webOnly: webOnly)
+            result(FlutterError(code: "SDK_ERROR", message: error.localizedDescription,
+                                details: errors.isEmpty ? nil : ["configurationErrors": errors]))
         }
     }
 

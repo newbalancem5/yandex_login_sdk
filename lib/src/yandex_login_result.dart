@@ -21,7 +21,8 @@ class YandexLoginResult {
   /// (the OAuth 2.0 `expires_in`) — *not* an absolute timestamp. See
   /// [expiresAt] for the absolute variant.
   ///
-  /// Provided on **Android**; always `null` on **iOS** — the iOS SDK discards
+  /// Provided on **Android** and **Web** when available. Always `null`
+  /// on **iOS** — the iOS SDK discards
   /// the OAuth `expires_in` and exposes no token expiry.
   final int? expiresIn;
 

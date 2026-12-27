@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -159,10 +160,11 @@ abstract final class YandexWebOAuth {
       );
     } on YandexAuthException {
       rethrow;
+    } on TimeoutException {
+      throw const YandexAuthTimeoutException('Yandex token exchange timed out');
     } catch (_, st) {
-      const failure = YandexAuthException(
+      const failure = YandexAuthConnectionException(
         'Network error exchanging the authorization code',
-        code: 'CONNECTION_ERROR',
       );
       YandexLog.error('token exchange transport failure',
           error: failure, stackTrace: st);

@@ -37,16 +37,17 @@ class _ExampleAppState extends State<ExampleApp> {
       _status = 'Signing in…';
     });
     try {
-      final result = await YandexLoginSdk.signIn(
+      final session = await YandexLoginSdk.signInWithProfile(
         clientId: _clientId,
+        retryOnInvalidToken: true,
+        timeout: const Duration(seconds: 15),
         strategy: _webOnly
             ? YandexLoginStrategy.webOnly
             : YandexLoginStrategy.auto,
       );
-      // Pure-Dart profile fetch — works the same on Android and iOS.
-      final user = await YandexLoginSdk.getUserInfo(token: result.token);
+      if (!mounted) return;
       setState(() {
-        _user = user;
+        _user = session.user;
         _status = 'Signed in!';
       });
     } on YandexAuthCancelledException {
@@ -57,6 +58,31 @@ class _ExampleAppState extends State<ExampleApp> {
       );
     } on YandexAuthException catch (e) {
       setState(() => _status = 'Error: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _checkConfiguration() async {
+    setState(() => _busy = true);
+    try {
+      final report = await YandexLoginSdk.checkConfiguration(
+        clientId: _clientId,
+        strategy: _webOnly
+            ? YandexLoginStrategy.webOnly
+            : YandexLoginStrategy.auto,
+      );
+      if (!mounted) return;
+      final issues = [...report.errors, ...report.warnings];
+      setState(
+        () => _status = [
+          report.platform,
+          if (report.sdkVersion != null) 'SDK ${report.sdkVersion}',
+          if (issues.isEmpty) 'Local checks passed' else ...issues,
+        ].join(' · '),
+      );
+    } on YandexAuthException catch (error) {
+      if (mounted) setState(() => _status = 'Check failed: ${error.code}');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -115,6 +141,10 @@ class _ExampleAppState extends State<ExampleApp> {
                 onPressed: _busy ? null : _signIn,
                 icon: const Icon(Icons.login),
                 label: const Text('Sign in with Yandex'),
+              ),
+              TextButton(
+                onPressed: _busy ? null : _checkConfiguration,
+                child: const Text('Check configuration'),
               ),
               if (user != null) ...[
                 const SizedBox(height: 12),
